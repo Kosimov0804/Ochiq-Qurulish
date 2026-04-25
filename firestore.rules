@@ -1,0 +1,72 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper Primitives
+    function isSignedIn() { return request.auth != null; }
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function getUserData() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function isAdmin() { 
+      return isSignedIn() && (
+        getUserData().role == 'admin' || 
+        request.auth.token.email == 'abdulazizkosimov2023@gmail.com'
+      ); 
+    }
+    function isOwner(data) { return isSignedIn() && data.userId == request.auth.uid; }
+
+    // Validation Helpers
+    function isValidProject(data) {
+      return data.keys().hasAll(['title', 'status', 'lat', 'lng']) &&
+             data.title is string && data.title.size() <= 200 &&
+             data.status in ['planned', 'ongoing', 'on-track', 'delayed', 'completed', 'problematic'] &&
+             data.lat is number && data.lng is number;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['projectId', 'userId', 'mediaUrl', 'status']) &&
+             data.projectId is string && data.userId == request.auth.uid &&
+             data.mediaUrl is string && data.status == 'pending' &&
+             (data.get('lat', null) == null || data.lat is number) &&
+             (data.get('lng', null) == null || data.lng is number) &&
+             (data.get('comment', null) == null || data.comment is string);
+    }
+
+    // Collection: Projects
+    match /projects/{projectId} {
+      allow read: if true;
+      allow create: if isAdmin() && isValidProject(incoming()) && isValidId(projectId);
+      allow update: if (isAdmin() && isValidProject(incoming())) ||
+                    (isSignedIn() && incoming().diff(existing()).affectedKeys().hasOnly(['images']) && isValidProject(incoming()));
+      allow delete: if isAdmin();
+    }
+
+    // Collection: Reports
+    match /reports/{reportId} {
+      allow read: if true;
+      allow create: if isSignedIn() && isValidReport(incoming()) &&
+                    exists(/databases/$(database)/documents/projects/$(incoming().projectId));
+      allow update: if (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verified'])) ||
+                    (isOwner(existing()) && existing().status == 'pending' &&
+                     incoming().diff(existing()).affectedKeys().hasAny(['comment', 'mediaUrl']) &&
+                     isValidReport(incoming()));
+      allow delete: if isAdmin() || (isOwner(existing()) && existing().status == 'pending');
+    }
+
+    // Collection: Users
+    match /users/{userId} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow create: if isSignedIn() && request.auth.uid == userId &&
+                    incoming().role == 'citizen' && // Force citizen role on creation
+                    incoming().keys().hasAll(['displayName', 'role', 'createdAt']);
+      allow update: if isSignedIn() && request.auth.uid == userId &&
+                    !incoming().diff(existing()).affectedKeys().hasAny(['role']); // Cannot change own role
+      allow delete: if isAdmin();
+    }
+  }
+}

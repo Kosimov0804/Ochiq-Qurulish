@@ -1,0 +1,9 @@
+{
+  "name": "Ochiq-Qurilish",
+  "description": "A public accountability platform for tracking and reporting state-funded construction projects with interactive maps and crowdsourced verification.",
+  "requestFramePermissions": [
+    "camera",
+    "geolocation"
+  ],
+  "majorCapabilities": []
+}
